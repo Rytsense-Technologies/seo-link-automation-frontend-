@@ -64,9 +64,13 @@ export async function proxyToBackend(request, path, options = {}) {
     redirect: "manual",
   };
 
+  // The timeout covers reading the body too, so both steps share one catch: a backend that stalls
+  // halfway through its answer still yields the 504 envelope instead of an unhandled exception.
   let response;
+  let body;
   try {
     response = await fetch(backendUrl(config, path, search), init);
+    body = await response.text();
   } catch (error) {
     const aborted = error instanceof DOMException && error.name === "TimeoutError";
     return jsonResponse(
@@ -78,8 +82,8 @@ export async function proxyToBackend(request, path, options = {}) {
     );
   }
 
-  // Pass the backend's own status and payload through unchanged.
-  const body = await response.text();
+  // Pass the backend's own status and payload through unchanged. Only the two headers below are
+  // copied, so a backend redirect's Location (pointing at the backend host) never reaches the browser.
   const contentType = response.headers.get("content-type") ?? "application/json";
   return new Response(body.length ? body : null, {
     status: response.status,
