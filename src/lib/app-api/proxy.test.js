@@ -8,7 +8,8 @@ const backendJson = (status, body) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 function stubFetch(response) {
-  const mock = vi.fn(() => (response instanceof Error ? Promise.reject(response) : Promise.resolve(response)));
+  const fails = response instanceof Error || response instanceof DOMException;  // jsdom's DOMException is not an Error
+  const mock = vi.fn(() => (fails ? Promise.reject(response) : Promise.resolve(response)));
   vi.stubGlobal("fetch", mock);
   return mock;
 }

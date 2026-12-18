@@ -102,7 +102,7 @@ export async function proxyToBackend(request, path, options = {}) {
     response = await fetch(backendUrl(config, path, search), init);
     body = await response.text();
   } catch (error) {
-    const aborted = error instanceof DOMException && error.name === "TimeoutError";
+    const aborted = error?.name === "TimeoutError";  // AbortSignal.timeout, whichever realm made the DOMException
     return jsonResponse(
       BACKEND_UNAVAILABLE_STATUS,
       errorBody(
