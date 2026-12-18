@@ -29,9 +29,39 @@ const jsonResponse = (status, body) =>
  */
 export const DEFAULT_BACKEND_TIMEOUT_MS = 55_000;
 
+/** Methods that change data on the backend, and so must come from this app's own pages. */
+const STATE_CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+/**
+ * CSRF guard. Browsers re-send the password gate's Basic credentials on cross-site requests, so a
+ * mutation whose Origin header names another site is refused. Requests without an Origin header
+ * (same-origin GETs, curl, server-side calls) are let through.
+ */
+export function isCrossOriginMutation(request) {
+  if (!STATE_CHANGING_METHODS.has(request.method.toUpperCase())) return false;
+  const origin = request.headers.get("origin");
+  if (origin === null) return false;
+  let originHost;
+  try {
+    originHost = new URL(origin).host;
+  } catch {
+    return true; // "null" or garbage: not this app
+  }
+  const ownHosts = [
+    new URL(request.url).host,
+    request.headers.get("host"),
+    request.headers.get("x-forwarded-host")?.split(",")[0].trim(),
+  ].filter(Boolean);
+  return !ownHosts.includes(originHost);
+}
+
 /** `options.timeoutMs` aborts the backend call after that many ms. */
 export async function proxyToBackend(request, path, options = {}) {
   const { timeoutMs = DEFAULT_BACKEND_TIMEOUT_MS } = options;
+
+  if (isCrossOriginMutation(request)) {
+    return jsonResponse(403, errorBody("CROSS_ORIGIN_REQUEST", "Cross-origin requests are not allowed"));
+  }
 
   let config;
   try {
@@ -64,11 +94,15 @@ export async function proxyToBackend(request, path, options = {}) {
     redirect: "manual",
   };
 
+  // The timeout covers reading the body too, so both steps share one catch: a backend that stalls
+  // halfway through its answer still yields the 504 envelope instead of an unhandled exception.
   let response;
+  let body;
   try {
     response = await fetch(backendUrl(config, path, search), init);
+    body = await response.text();
   } catch (error) {
-    const aborted = error instanceof DOMException && error.name === "TimeoutError";
+    const aborted = error?.name === "TimeoutError";  // AbortSignal.timeout, whichever realm made the DOMException
     return jsonResponse(
       BACKEND_UNAVAILABLE_STATUS,
       errorBody(
@@ -78,8 +112,8 @@ export async function proxyToBackend(request, path, options = {}) {
     );
   }
 
-  // Pass the backend's own status and payload through unchanged.
-  const body = await response.text();
+  // Pass the backend's own status and payload through unchanged. Only the two headers below are
+  // copied, so a backend redirect's Location (pointing at the backend host) never reaches the browser.
   const contentType = response.headers.get("content-type") ?? "application/json";
   return new Response(body.length ? body : null, {
     status: response.status,
