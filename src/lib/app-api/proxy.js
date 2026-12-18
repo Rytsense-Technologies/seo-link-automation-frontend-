@@ -29,9 +29,39 @@ const jsonResponse = (status, body) =>
  */
 export const DEFAULT_BACKEND_TIMEOUT_MS = 55_000;
 
+/** Methods that change data on the backend, and so must come from this app's own pages. */
+const STATE_CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+/**
+ * CSRF guard. Browsers re-send the password gate's Basic credentials on cross-site requests, so a
+ * mutation whose Origin header names another site is refused. Requests without an Origin header
+ * (same-origin GETs, curl, server-side calls) are let through.
+ */
+export function isCrossOriginMutation(request) {
+  if (!STATE_CHANGING_METHODS.has(request.method.toUpperCase())) return false;
+  const origin = request.headers.get("origin");
+  if (origin === null) return false;
+  let originHost;
+  try {
+    originHost = new URL(origin).host;
+  } catch {
+    return true; // "null" or garbage: not this app
+  }
+  const ownHosts = [
+    new URL(request.url).host,
+    request.headers.get("host"),
+    request.headers.get("x-forwarded-host")?.split(",")[0].trim(),
+  ].filter(Boolean);
+  return !ownHosts.includes(originHost);
+}
+
 /** `options.timeoutMs` aborts the backend call after that many ms. */
 export async function proxyToBackend(request, path, options = {}) {
   const { timeoutMs = DEFAULT_BACKEND_TIMEOUT_MS } = options;
+
+  if (isCrossOriginMutation(request)) {
+    return jsonResponse(403, errorBody("CROSS_ORIGIN_REQUEST", "Cross-origin requests are not allowed"));
+  }
 
   let config;
   try {
